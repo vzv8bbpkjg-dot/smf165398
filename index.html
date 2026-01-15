@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>iPhone風シナリオアプリ PWA 完全版</title>
+<link rel="manifest" href="manifest.json">
+<script>
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./service-worker.js');
+  });
+}
+</script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;}
+html,body{width:100%;height:100%;font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue","Segoe UI",sans-serif;overflow:hidden;background:#111;color:#fff;background-size:cover;background-position:center;}
+.screen{position:absolute;top:0;left:0;width:100%;height:100%;display:none;flex-direction:column;overflow-y:auto;padding:20px;background:rgba(0,0,0,0.9);}
+.screen.active{display:flex;}
+#lockScreen{display:flex;flex-direction:column;justify-content:flex-start;color:#fff;padding:20px;}
+#date{font-size:24px;margin-bottom:5px;text-align:center;}
+#time{font-size:48px;font-weight:bold;letter-spacing:2px;text-align:center;margin-bottom:20px;}
+.iconBar{display:flex;justify-content:space-around;width:100%;position:absolute;bottom:20px;}
+.iconButton{font-size:32px;width:60px;height:60px;display:flex;align-items:center;justify-content:center;border-radius:50%;background:rgba(255,255,255,0.1);box-shadow:0 4px 12px rgba(0,0,0,0.3);cursor:pointer;transition:0.2s transform,0.2s background;}
+.iconButton:hover{transform: scale(1.2);background: rgba(255,255,255,0.2);}
+.card{width:calc(33.33% - 10px);border:1px solid #333;border-radius:8px;padding:5px;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,0.5);}
+.card img{width:100%;height:auto;border-radius:5px;}
+.reward-media img,.reward-media video,.reward-media audio{width:200px;margin-top:5px;border-radius:8px;}
+.backBtn{margin-bottom:20px;padding:10px 15px;background:#007aff;color:#fff;border-radius:10px;cursor:pointer;width:fit-content;}
+.notify{position:fixed;top:-80px;left:50%;transform:translateX(-50%);background:#333;color:#fff;padding:10px 20px;border-radius:12px;z-index:999;transition: top 0.5s ease, opacity 0.5s;}
+.notify.show{top:20px;opacity:1;}
+#fullScreenOverlay{display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.95);justify-content:center;align-items:center;z-index:1000;flex-direction:column;}
+#fullScreenOverlay button{position:absolute;top:20px;right:20px;padding:10px 15px;background:#fff;border:none;border-radius:5px;cursor:pointer;}
+#chatMessages{flex:1;overflow-y:auto;margin-bottom:10px;}
+#chatMessages div{opacity:0;transform: translateY(10px);animation: fadeInMsg 0.3s forwards;margin-bottom:12px;padding:12px 16px;border-radius:20px;max-width:75%;display:flex;flex-direction:column;word-break:break-word;white-space:pre-wrap;position:relative;box-shadow:0 2px 6px rgba(0,0,0,0.2);}
+.chat-bot{background:#0b3d91;color:#fff;align-self:flex-start;border-top-left-radius:0;}
+.chat-bot::after{content:"";position:absolute;left:-8px;bottom:0;width:0;height:0;border-top:10px solid #0b3d91;border-right:10px solid transparent;}
+.user-msg{background:#ffe066;color:#000;align-self:flex-end;border-top-right-radius:0;}
+.user-msg::after{content:"";position:absolute;right:-8px;bottom:0;width:0;height:0;border-top:10px solid #ffe066;border-left:10px solid transparent;}
+#chatMessages div img,#chatMessages div video,#chatMessages div audio{margin-top:5px;border-radius:12px;max-width:100%;}
+@keyframes fadeInMsg{to{opacity:1;transform:translateY(0);}}
+.mediaPreview img,.mediaPreview video,.rewardPreview img,.rewardPreview video{width:60px;height:40px;object-fit:cover;border-radius:8px;cursor:pointer;}
+.mediaPreview audio,.rewardPreview audio{width:120px;}
+.groupHeading{cursor:pointer; font-weight:bold; margin:10px 0 5px; display:flex; align-items:center; justify-content:space-between;}
+.newBadge{background:red;color:#fff;font-size:12px;padding:2px 5px;border-radius:5px;margin-left:5px;}
+@media(max-width:600px){.card{width:calc(50% - 10px);}}
+#templateList > div > div.card { width: calc(50% - 10px); }
+@media(max-width: 400px){ #templateList > div > div.card { width: 100%; } }
+</style>
+</head>
+<body>
+<div id="notify" class="notify"></div>
+
+<!-- ロック画面 -->
+<div id="lockScreen">
+  <div id="date"></div>
+  <div id="time"><span id="hours">00</span>:<span id="minutes">00</span>:<span id="seconds">00</span></div>
+  <div class="iconBar">
+    <div class="iconButton" id="heartBtn">💛</div>
+    <div class="iconButton" id="cameraBtn">📸</div>
+    <div class="iconButton" id="mailBtn">💌</div>
+    <div class="iconButton" id="bookBtn">📖</div>
+    <div class="iconButton" id="resetBtn">💣</div>
+  </div>
+</div>
+
+<!-- メール画面 -->
+<div id="mailScreen" class="screen">
+  <div class="backBtn" onclick="goBack()">← 戻る</div>
+  <input id="searchInput" placeholder="検索" style="margin-bottom:10px;padding:5px;">
+  <div id="scenarioList" style="display:flex;flex-wrap:wrap;gap:10px;"></div>
+</div>
+
+<!-- チャット画面 -->
+<div id="chatScreen" class="screen">
+  <div class="backBtn" onclick="goBack()">← 戻る</div>
+  <div id="chatMessages"></div>
+  <div style="display:flex;">
+    <input id="chatInput" type="text" placeholder="ここに回答を入力" style="flex:1;padding:8px;border:1px solid #ccc;border-radius:5px;">
+    <button id="sendBtn" style="padding:8px 12px;margin-left:5px;background:#007aff;color:#fff;border:none;border-radius:5px;">送信</button>
+  </div>
+</div>
+
+<!-- 開発者モード -->
+<div id="devScreen" class="screen">
+  <div class="backBtn" onclick="goBack()">← 戻る</div>
+  <h2>開発者モード</h2>
+  <button onclick="downloadFullAppZip()">★ フルZIP出力</button>
+  <input type="file" id="importZip" accept=".zip" style="display:none;">
+  <button onclick="document.getElementById('importZip').click()">📂 ZIP読み込み</button>
+  <h3>新規シナリオ登録 / 編集</h3>
+  <input type="hidden" id="editingIndex">
+  件名:<input id="tmplTitle" placeholder="件名" style="width:200px;">
+  ジャンル:<input id="tmplGenre" placeholder="ジャンル" style="width:150px;"><br><br>
+  サムネイル:<img id="tmplThumbPreview" style="width:100px;height:60px;border:1px solid #ccc;display:block;margin-bottom:5px;">
+  <input type="file" id="thumbnailInput" accept="image/*">
+  <input type="hidden" id="tmplThumb"><br>
+  日付:<input id="tmplDate" type="date">
+  時間:<input id="tmplTime" type="time">
+  曜日(0-日曜):<input id="tmplWeek" type="number" min="0" max="6">
+  合言葉:<input id="tmplPass" placeholder="合言葉"><br><br>
+
+  グループ:
+  <select id="tmplGroupSelect">
+    <option value="">新規作成</option>
+  </select>
+  <input type="text" id="tmplNewGroup" placeholder="新規グループ名"><br><br>
+
+  <h4>チャットタイムテーブル</h4>
+  <div id="chatSets"></div>
+  <button onclick="addChatSet()">+ メッセージセット追加</button><br><br>
+  <button onclick="saveTemplate()">保存</button>
+
+ <h3>登録済テンプレート</h3>
+<input type="text" id="devSearchInput" placeholder="検索 (件名・ジャンル)" style="margin-bottom:10px;padding:5px;width:100%;">
+<div id="templateList"></div>
+</div>
+
+<input type="file" id="wallpaperInput" accept="image/*" style="display:none;">
+<div id="fullScreenOverlay">
+  <button onclick="closeFullScreen()">閉じる</button>
+  <div id="fullScreenContent"></div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+
+// ---------- IndexedDB ----------
+let db, templates=[], currentChat=null, chatIndex=0, innerMsgIndex=0, autoTimeouts=[];
+function initDB(){
+  const request=indexedDB.open('iPhoneSimAppDB',1);
+  request.onupgradeneeded=e=>{
+    db=e.target.result; 
+    if(!db.objectStoreNames.contains('appData')) db.createObjectStore('appData',{keyPath:'key'});
+  };
+  request.onsuccess=e=>{db=e.target.result; loadAppData();};
+}
+function saveData(key,value){
+  const tx=db.transaction('appData','readwrite'); 
+  const store=tx.objectStore('appData'); 
+  store.put({key,value});
+}
+function loadData(key){return new Promise(res=>{
+  const tx=db.transaction('appData','readonly'); 
+  const store=tx.objectStore('appData'); 
+  const req=store.get(key); 
+  req.onsuccess=e=>res(e.target.result?e.target.result.value:null);
+});}
+function loadAppData(){
+  loadData('wallpaper').then(val=>{if(val) document.body.style.backgroundImage=`url(${val})`;});
+  loadData('templates').then(val=>{if(val) templates=val; updateGroupOptions(); renderTemplates(); renderScenarioList();});
+}
+
+// ---------- 時計 ----------
+function updateTime(){
+  const now=new Date();
+  document.getElementById('date').innerText=`${now.getFullYear()}/${String(now.getMonth()+1).padStart(2,'0')}/${String(now.getDate()).padStart(2,'0')}`;
+  document.getElementById('hours').innerText=String(now.getHours()).padStart(2,'0');
+  document.getElementById('minutes').innerText=String(now.getMinutes()).padStart(2,'0');
+  document.getElementById('seconds').innerText=String(now.getSeconds()).padStart(2,'0');
+}
+setInterval(updateTime,1000); updateTime();
+
+// ---------- 通知 ----------
+function notify(msg){const n=document.getElementById('notify'); n.innerText=msg; n.classList.add('show'); setTimeout(()=>n.classList.remove('show'),3000);}
+
+// ---------- 画面切替 ----------
+const lockScreen=document.getElementById('lockScreen'),
+mailScreen=document.getElementById('mailScreen'),
+chatScreen=document.getElementById('chatScreen'),
+devScreen=document.getElementById('devScreen');
+document.getElementById('mailBtn').onclick=()=>{lockScreen.style.display='none'; mailScreen.classList.add('active'); renderScenarioList();};
+document.getElementById('bookBtn').onclick=()=>{lockScreen.style.display='none'; devScreen.classList.add('active'); renderTemplates(); updateGroupOptions();};
+document.getElementById('cameraBtn').onclick=()=>{document.getElementById('wallpaperInput').click();};
+document.getElementById('heartBtn').onclick=()=>{document.getElementById('importZip').click();};
+
+document.getElementById('wallpaperInput').addEventListener('change',e=>{
+  if(!e.target.files[0])return;
+  const r=new FileReader();
+  r.onload=ev=>{document.body.style.backgroundImage=`url(${ev.target.result})`; saveData('wallpaper',ev.target.result);};
+  r.readAsDataURL(e.target.files[0]);
+});
+
+document.getElementById('thumbnailInput').addEventListener('change', e=>{
+  if(!e.target.files[0])return;
+  const r=new FileReader();
+  r.onload=ev=>{
+    document.getElementById('tmplThumbPreview').src=ev.target.result;
+    document.getElementById('tmplThumb').value=ev.target.result;
+  };
+  r.readAsDataURL(e.target.files[0]);
+});
+
+function goBack(){
+  mailScreen.classList.remove('active'); 
+  chatScreen.classList.remove('active'); 
+  devScreen.classList.remove('active'); 
+  lockScreen.style.display='flex'; 
+  document.getElementById('chatMessages').scrollTop=0;
+}
+
+// ---------- リセット ----------
+document.getElementById('resetBtn').onclick=()=>{
+  if(!confirm("💣 本当に全シナリオをリセットしますか？")) return;
+  templates.forEach(t=>localStorage.removeItem(`read_${t.title}`));
+  templates.forEach(t=>{if(!t.id) t.id=Date.now()+'_'+Math.floor(Math.random()*1000); saveData(`chatState_${t.id}`,[]);});
+  currentChat=null; chatIndex=0; innerMsgIndex=0; clearAutoTimeouts();
+  document.getElementById('chatMessages').innerHTML='';
+  renderScenarioList();
+  notify("💣 シナリオを全て最初から再プレイ可能にしました");
+};
+
+// ---------- チャット ----------
+function appendMessage(text,isUser,media=[]){
+  const container=document.getElementById('chatMessages');
+  const div=document.createElement('div');
+  div.className=isUser?'user-msg':'chat-bot';
+  div.textContent=text;
+  media.forEach(m=>div.appendChild(createMediaElement(m)));
+  container.appendChild(div);
+  container.scrollTop=container.scrollHeight;
+  return div;
+}
+
+function createMediaElement(url){
+  let el;
+  if(url.startsWith('data:video')){el=document.createElement('video');el.src=url;el.controls=true;}
+  else if(url.startsWith('data:audio')){el=document.createElement('audio');el.src=url;el.controls=true;}
+  else{el=document.createElement('img');el.src=url;}
+  el.style.marginTop='5px';
+  el.style.borderRadius='12px';
+  el.style.maxWidth='100%';
+  el.onclick=()=>openFullScreen(url, el.tagName.toLowerCase());
+  return el;
+}
+
+function openChat(template, forceReset=false){
+  currentChat=JSON.parse(JSON.stringify(template));
+  chatIndex=0; innerMsgIndex=0;
+  document.getElementById('chatMessages').innerHTML='';
+  chatScreen.classList.add('active'); mailScreen.classList.remove('active'); clearAutoTimeouts();
+  if(!template.id) template.id=Date.now()+'_'+Math.floor(Math.random()*1000);
+  loadData(`chatState_${template.id}`).then(state=>{
+    if(forceReset || !state){
+      saveData(`chatState_${template.id}`,[]);
+    }else if(state.length>0){
+      state.forEach(c=>appendMessage(c.text,c.isUser,c.media));
+      let msgCount=0;
+      for(let i=0;i<currentChat.chats.length;i++){
+        const set=currentChat.chats[i];
+        if(msgCount+set.messages.length<=state.length){
+          chatIndex=i+1;
+          msgCount+=set.messages.length;
+        }else{
+          innerMsgIndex=state.length-msgCount;
+          chatIndex=i;
+          break;
+        }
+      }
+    }
+    if(innerMsgIndex<currentChat.chats[chatIndex]?.messages.length) setTimeout(displayNextMessage,500);
+  });
+}
+
+function displayNextMessage(){
+  if(!currentChat) return;
+  const chat=currentChat.chats[chatIndex];
+  if(!chat) return;
+  if(innerMsgIndex<chat.messages.length){
+    const msg=chat.messages[innerMsgIndex];
+    appendMessage(msg.text,false,msg.media||[]);
+    innerMsgIndex++;
+    saveChatState(currentChat.title);
+    setTimeout(displayNextMessage,800);
+    return;
+  }
+  innerMsgIndex=0;
+  if(chat.branches && chat.branches.length>0){displayBranchButtons(chat.branches); return;}
+  chatIndex++;
+  if(currentChat.chats[chatIndex]) setTimeout(displayNextMessage,800);
+}
+
+function displayBranchButtons(branches){
+  if(!branches || branches.length===0) return;
+  const container=document.getElementById('chatMessages');
+  const div=document.createElement('div');
+  div.style.display='flex'; div.style.gap='8px'; div.style.flexWrap='wrap';
+  branches.forEach(b=>{
+    const btn=document.createElement('button');
+    btn.textContent=b.word;
+    btn.style.padding='5px 10px'; btn.style.borderRadius='10px'; btn.style.background='#00b894'; btn.style.color='#fff'; btn.style.border='none';
+    btn.onclick=()=>{ 
+      const targetTemplate=templates.find(t=>t.title===b.targetTemplate);
+      if(targetTemplate){ currentChat=JSON.parse(JSON.stringify(targetTemplate)); chatIndex=b.targetChatIndex; document.getElementById('chatMessages').innerHTML=''; displayNextMessage();}
+      else notify("分岐先が見つかりません");
+    };
+    div.appendChild(btn);
+  });
+  container.appendChild(div);
+  container.scrollTop=container.scrollHeight;
+}
+
+document.getElementById('sendBtn').onclick=()=>{
+  if(!currentChat) return;
+  const input=document.getElementById('chatInput'); const val=input.value.trim(); if(!val) return;
+  const prevChat=currentChat.chats[chatIndex];
+  appendMessage(val,true);
+  saveChatState(currentChat.title);
+
+  if(prevChat.answer && prevChat.answer.trim()!==""){
+    if(val===prevChat.answer){
+      let idx=0;
+      function showReward(){
+        if(idx<prevChat.rewardMedia.length){
+          appendMessage('',false,[prevChat.rewardMedia[idx]]);
+          idx++;
+          setTimeout(showReward,500);
+        }else{
+          input.value=''; displayNextMessage();
+        }
+      }
+      showReward();
+    }else{
+      appendMessage(prevChat.wrongMsg && prevChat.wrongMsg.trim()!=="" ? prevChat.wrongMsg : "もう一度考えて", false);
+      input.value='';
+    }
+  }else{ input.value=''; displayNextMessage();}
+}
+
+function saveChatState(title){
+  const messages=document.querySelectorAll('#chatMessages > div'); 
+  const state=[];
+  messages.forEach(m=>{
+    const mediaArr=[];
+    m.querySelectorAll('img,video,audio').forEach(md=>mediaArr.push(md.src));
+    state.push({text:m.childNodes[0]?.nodeValue||'',isUser:m.classList.contains('user-msg'),media:mediaArr});
+  });
+  saveData(`chatState_${currentChat.id}`,state);
+}
+
+function clearAutoTimeouts(){autoTimeouts.forEach(t=>clearTimeout(t)); autoTimeouts=[];}
+
+// ---------- フルスクリーン ----------
+function openFullScreen(src,type){
+  const overlay=document.getElementById('fullScreenOverlay');
+  const content=document.getElementById('fullScreenContent');
+  content.innerHTML='';
+  if(type==='img'){const img=document.createElement('img');img.src=src;img.style.maxWidth='95%';img.style.maxHeight='95%';img.style.borderRadius='12px';content.appendChild(img);}
+  else if(type==='video'){const v=document.createElement('video');v.src=src;v.controls=true;v.autoplay=true;v.style.maxWidth='95%';v.style.maxHeight='95%';v.style.borderRadius='12px';content.appendChild(v);}
+  else if(type==='audio'){const a=document.createElement('audio');a.src=src;a.controls=true;a.autoplay=true;content.appendChild(a);}
+  overlay.style.display='flex';
+}
+function closeFullScreen(){document.getElementById('fullScreenOverlay').style.display='none'; document.getElementById('fullScreenContent').innerHTML='';}
+
+// ---------- ZIP ----------
+function downloadFullAppZip(){
+  const zip=new JSZip();
+  zip.file("index.html", document.documentElement.outerHTML);
+  zip.file("templates.json", JSON.stringify(templates,null,2));
+  zip.generateAsync({type:"blob"}).then(content=>{
+    const a=document.createElement('a'); a.href=URL.createObjectURL(content); a.download=`iPhoneSimApp_${Date.now()}.zip`; a.click(); notify("完成版ZIPを生成しました");
+  });
+}
+document.getElementById('importZip').addEventListener('change', e=>{
+  const file=e.target.files[0]; if(!file) return;
+  JSZip.loadAsync(file).then(zip=>{
+    const tmplFile=zip.file("templates.json");
+    if(!tmplFile){notify("templates.json が見つかりません"); return;}
+    tmplFile.async("string").then(str=>{
+      const imported=JSON.parse(str);
+      imported.forEach(t=>templates.push(t));
+      saveData('templates',templates); updateGroupOptions(); renderTemplates(); renderScenarioList(); notify(`ZIP読み込み完了（${imported.length}件）`);
+    });
+  });
+});
+
+// ---------- テンプレート管理 ----------
+function addChatSet(chat=null){
+  const container=document.getElementById('chatSets');
+  const div=document.createElement('div');
+  div.style.border='1px solid #ccc'; div.style.padding='10px'; div.style.marginBottom='10px'; div.style.borderRadius='8px';
+
+  div.innerHTML=`
+   <label>メッセージ（複数・順番あり）:</label>
+   <div class="messagesContainer"></div>
+   <button type="button" onclick="addMessage(this)">＋ メッセージ追加</button>
+   <label>ヒント用メディア:</label><br>
+   <input type="file" class="mediaFiles" multiple accept="image/*,video/*,audio/*"><br>
+   <div class="mediaPreview" style="display:flex;gap:5px;margin-top:5px;"></div><br>
+   <label>正解:</label><br><input class="answer"><br><br>
+   <label>不正解時メッセージ:</label><br><input class="wrongMsg"><br><br>
+   <label>正解時ご褒美メディア:</label><br>
+   <input type="file" class="rewardFiles" multiple accept="image/*,video/*,audio/*"><br>
+   <div class="rewardPreview" style="display:flex;gap:5px;margin-top:5px;"></div><br>
+   <label>分岐設定（最大4）:</label><br>
+   <div class="branchesContainer"></div>
+   <button onclick="addBranch(this)">+ 分岐追加</button>
+  `;
+  container.appendChild(div);
+
+  const delBtn=document.createElement('button');
+  delBtn.textContent='🗑 このメッセージセットを削除';
+  delBtn.style.background='#ff7675'; delBtn.style.color='#fff'; delBtn.style.border='none'; delBtn.style.borderRadius='8px'; delBtn.style.marginBottom='10px';
+  delBtn.onclick=()=>{if(confirm('このメッセージセットを削除しますか？')) div.remove();}
+  div.prepend(delBtn);
+
+  // メッセージ・メディア反映
+  if(chat){
+    div.querySelector('.answer').value=chat.answer||'';
+    div.querySelector('.wrongMsg').value=chat.wrongMsg||'';
+    if(chat.media) chat.media.forEach(m=>div.querySelector('.mediaPreview').appendChild(createMediaElement(m)));
+    if(chat.rewardMedia) chat.rewardMedia.forEach(m=>div.querySelector('.rewardPreview').appendChild(createMediaElement(m)));
+    if(chat.messages) chat.messages.forEach(msgData=>addMessage(div.querySelector('button'), msgData));
+    if(chat.branches) chat.branches.forEach(b=>{
+      addBranch(div.querySelector('button'));
+      const last=div.querySelector('.branchesContainer').lastElementChild;
+      last.querySelector('.branchWord').value=b.word;
+      updateBranchTargets(last.querySelector('.branchTargetSelect'));
+      const idx=templates.findIndex(t=>t.title===b.targetTemplate);
+      if(idx>=0) last.querySelector('.branchTargetSelect').value=idx;
+    });
+  }
+
+  const mediaInput=div.querySelector('.mediaFiles'); const mediaPreview=div.querySelector('.mediaPreview');
+  mediaInput.addEventListener('change', e=>{
+    mediaPreview.innerHTML=''; Array.from(e.target.files).forEach(file=>{
+      const url=URL.createObjectURL(file); let el; if(file.type.startsWith('image/')) el=document.createElement('img'); else if(file.type.startsWith('video/')) el=document.createElement('video'); else if(file.type.startsWith('audio/')) el=document.createElement('audio'); else return;
+      el.src=url; el.style.cursor='pointer'; el.onclick=()=>openFullScreen(url,file.type.split('/')[0]);
+      el.style.borderRadius='8px'; if(file.type.startsWith('audio')) el.style.width='120px'; else{el.style.width='60px'; el.style.height='40px';}
+      mediaPreview.appendChild(el);
+    });
+  });
+  const rewardInput=div.querySelector('.rewardFiles'); const rewardPreview=div.querySelector('.rewardPreview');
+  rewardInput.addEventListener('change', e=>{
+    rewardPreview.innerHTML=''; Array.from(e.target.files).forEach(file=>{
+      const url=URL.createObjectURL(file); let el; if(file.type.startsWith('image/')) el=document.createElement('img'); else if(file.type.startsWith('video/')) el=document.createElement('video'); else if(file.type.startsWith('audio/')) el=document.createElement('audio'); else return;
+      el.src=url; el.style.cursor='pointer'; el.onclick=()=>openFullScreen(url,file.type.split('/')[0]);
+      el.style.borderRadius='8px'; if(file.type.startsWith('audio')) el.style.width='120px'; else{el.style.width='60px'; el.style.height='40px';}
+      rewardPreview.appendChild(el);
+    });
+  });
+}
+
+// メッセージ追加
+function addMessage(btn,data=null){
+  const container=btn.parentElement.querySelector('.messagesContainer');
+  const div=document.createElement('div'); div.style.border='1px solid #444'; div.style.padding='8px'; div.style.marginBottom='8px'; div.style.borderRadius='8px';
+  div.innerHTML=`
+    <textarea class="msgText" rows="3" style="width:100%;" placeholder="メッセージ"></textarea>
+    <input type="file" class="msgMedia" multiple accept="image/*,video/*,audio/*">
+    <div class="mediaPreview" style="display:flex;gap:5px;"></div>
+    <button type="button" style="background:#d63031;color:#fff;border:none;border-radius:6px;padding:4px 8px;margin-top:6px;" onclick="this.parentElement.remove()">🗑 このメッセージを削除</button>
+  `;
+  container.appendChild(div);
+  if(data){ div.querySelector('.msgText').value=data.text; data.media.forEach(m=>div.querySelector('.mediaPreview').appendChild(createMediaElement(m))); }
+  const mediaInput=div.querySelector('.msgMedia'); const mediaPreview=div.querySelector('.mediaPreview');
+  mediaInput.addEventListener('change', e=>{ mediaPreview.innerHTML=''; Array.from(e.target.files).forEach(f=>{const url=URL.createObjectURL(f); const el=createMediaElement(url); mediaPreview.appendChild(el); }); });
+}
+
+// ---------- 分岐 ----------
+function addBranch(btn){
+  const container=btn.parentElement.querySelector('.branchesContainer');
+  if(container.children.length>=4){notify("分岐は最大4つまで"); return;}
+  const div=document.createElement('div'); div.style.display='flex'; div.style.gap='5px'; div.style.marginBottom='4px';
+  div.innerHTML=`
+    <input type="text" class="branchWord" placeholder="分岐ワード">
+    <select class="branchTargetSelect"><option value="">選択</option></select>
+    <button type="button" onclick="this.parentElement.remove()">🗑</button>
+  `;
+  container.appendChild(div);
+  updateBranchTargets(div.querySelector('.branchTargetSelect'));
+}
+
+function updateBranchTargets(sel){
+  sel.innerHTML='<option value="">選択</option>';
+  templates.forEach((t,i)=>{const opt=document.createElement('option'); opt.value=i; opt.textContent=t.title; sel.appendChild(opt);});
+}
+
+// ---------- テンプレート保存 ----------
+function saveTemplate(){
+  const title=document.getElementById('tmplTitle').value.trim(); if(!title){notify("件名を入力してください"); return;}
+  const genre=document.getElementById('tmplGenre').value.trim();
+  const group=document.getElementById('tmplNewGroup').value.trim() || document.getElementById('tmplGroupSelect').value;
+  const thumb=document.getElementById('tmplThumb').value||'';
+
+  const chats=[];
+  document.querySelectorAll('#chatSets > div').forEach(cs=>{
+    const chat={messages:[],media:[],rewardMedia:[],answer:'',wrongMsg:'',branches:[]};
+    cs.querySelectorAll('.messagesContainer > div').forEach(md=>{
+      const txt=md.querySelector('.msgText').value.trim();
+      const mediaArr=[]; md.querySelectorAll('.mediaPreview > *').forEach(m=>mediaArr.push(m.src));
+      chat.messages.push({text:txt,media:mediaArr});
+    });
+    cs.querySelectorAll('.mediaPreview > *').forEach(m=>chat.media.push(m.src));
+    cs.querySelectorAll('.rewardPreview > *').forEach(m=>chat.rewardMedia.push(m.src));
+    chat.answer=cs.querySelector('.answer').value.trim();
+    chat.wrongMsg=cs.querySelector('.wrongMsg').value.trim();
+    cs.querySelectorAll('.branchesContainer > div').forEach(bd=>{
+      const word=bd.querySelector('.branchWord').value.trim();
+      const sel=bd.querySelector('.branchTargetSelect');
+      if(word && sel.value!=='') chat.branches.push({word, targetTemplate:templates[sel.value]?.title||'', targetChatIndex:0});
+    });
+    chats.push(chat);
+  });
+
+  const tmpl={title,genre,group,thumb,chats};
+  templates.push(tmpl);
+  saveData('templates',templates);
+  notify("✅ テンプレート保存完了");
+  renderTemplates(); updateGroupOptions(); renderScenarioList();
+}
+
+// ---------- テンプレート一覧 ----------
+function renderTemplates(){
+  const container=document.getElementById('templateList'); container.innerHTML='';
+  const filter=document.getElementById('devSearchInput')?.value?.toLowerCase()||'';
+  templates.forEach((t,i)=>{
+    if(filter && !t.title.toLowerCase().includes(filter) && !t.genre.toLowerCase().includes(filter)) return;
+    const card=document.createElement('div'); card.className='card';
+    const thumb=document.createElement('img'); thumb.src=t.thumb||''; card.appendChild(thumb);
+    const h=document.createElement('div'); h.innerHTML=`<b>${t.title}</b><br>${t.genre}<br>${t.group || ''}`; card.appendChild(h);
+    const editBtn=document.createElement('button'); editBtn.textContent='✏️ 編集'; editBtn.onclick=()=>editTemplate(i); card.appendChild(editBtn);
+    const delBtn=document.createElement('button'); delBtn.textContent='🗑 削除'; delBtn.style.marginLeft='5px'; delBtn.onclick=()=>{if(confirm('削除しますか？')){templates.splice(i,1); saveData('templates',templates); renderTemplates(); renderScenarioList();}}; card.appendChild(delBtn);
+    container.appendChild(card);
+  });
+}
+
+// ---------- 編集 ----------
+function editTemplate(idx){
+  const t=templates[idx]; document.getElementById('editingIndex').value=idx;
+  document.getElementById('tmplTitle').value=t.title;
+  document.getElementById('tmplGenre').value=t.genre;
+  document.getElementById('tmplThumb').value=t.thumb||'';
+  document.getElementById('tmplThumbPreview').src=t.thumb||'';
+  document.getElementById('tmplNewGroup').value=t.group||'';
+  document.getElementById('chatSets').innerHTML='';
+  t.chats.forEach(c=>addChatSet(c));
+  devScreen.classList.add('active'); lockScreen.style.display='none';
+}
+
+// ---------- シナリオ一覧表示 ----------
+function renderScenarioList(){
+  const container=document.getElementById('scenarioList'); container.innerHTML='';
+  templates.forEach(t=>{
+    const div=document.createElement('div'); div.className='card';
+    const thumb=document.createElement('img'); thumb.src=t.thumb||''; div.appendChild(thumb);
+    const h=document.createElement('div'); h.innerHTML=`<b>${t.title}</b><br>${t.genre}`;
+    div.appendChild(h);
+    div.onclick=()=>openChat(t,true);
+    container.appendChild(div);
+  });
+}
+
+// ---------- 開発者モードグループ更新 ----------
+function updateGroupOptions(){
+  const sel=document.getElementById('tmplGroupSelect'); sel.innerHTML='<option value="">新規作成</option>';
+  const groups=[...new Set(templates.map(t=>t.group).filter(g=>g))];
+  groups.forEach(g=>{const opt=document.createElement('option'); opt.value=g; opt.textContent=g; sel.appendChild(opt);});
+}
+
+// ---------- 初期化 ----------
+initDB();
+
+</script>
+</body>
+</html>
